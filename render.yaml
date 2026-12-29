@@ -1,0 +1,16 @@
+# Render reads this file: New > Blueprint. It makes one web service with the screens and the server together.
+services:
+  - type: web
+    name: alphanode-live
+    runtime: python
+    plan: free # sleeps after 15 minutes without visitors. Choose a paid plan in Render before real use
+    region: singapore # the nearest to India. It cannot be changed later
+    buildCommand: pip install -r backend/requirements.txt
+    # seed.py makes only ADM-01, and only in an empty database. Its first password is then in the log
+    startCommand: cd backend; python seed.py --empty; exec python -m uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /
+    envVars:
+      - key: MONGODB_URL
+        sync: false # Render asks for it. Never write it in this file
+      - key: ALPHANODE_HTTPS
+        value: "1"
