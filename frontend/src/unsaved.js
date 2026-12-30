@@ -10,12 +10,15 @@ const changed = () => window.dispatchEvent(new Event('unsaved'))
 export function readUnsaved(user, district, period) {
   try {
     const kept = JSON.parse(localStorage.getItem(key(user, district, period)))
-    return !kept || kept.topics === TOTAL ? kept
-      : { answers: afterSc(kept.answers), remarks: afterSc(kept.remarks), before: { answers: afterSc(kept.before.answers), remarks: afterSc(kept.before.remarks) }, topics: TOTAL }
+    if (!kept || kept.topics === TOTAL) return kept
+    const move = (all) => afterNew(kept.topics === 18 ? all : afterSc(all))
+    return { answers: move(kept.answers), remarks: move(kept.remarks), before: { answers: move(kept.before.answers), remarks: move(kept.before.remarks) }, topics: TOTAL }
   } catch { return null }
 }
 
-// Kept before topic 11 (Scheduled Castes) was added: the topics from the old 11 on have moved down by one.
+// Kept before topics 18 and 19 were added: the old 18 is now 20.
+const afterNew = (all) => Object.fromEntries(Object.entries(all).map(([i, v]) => [Number(i) === 17 ? 19 : i, v]))
+// Kept before topic 11 was added: the topics from the old 11 on have moved down by one.
 const afterSc = (all) => Object.fromEntries(Object.entries(all).map(([i, v]) => [Number(i) >= 10 ? Number(i) + 1 : i, v]))
 
 /** False when the browser does not let the page keep anything. */

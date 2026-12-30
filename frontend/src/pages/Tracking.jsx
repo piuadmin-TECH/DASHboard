@@ -14,7 +14,7 @@ export default function Tracking() {
     <Head title="Tracking" note={periodLabel(period)}><b>{rows.filter((r) => r.t.aic).length} of {forms.length} submitted</b></Head>
     <div className="wrap">
       <small>Latest change first. Times are in India time.</small>
-      <Table heads={['District', 'Zone', 'AIC', 'Submitted', 'ZIC approved', 'GM decided', 'Now', 'Since', '']} rows={rows.map(({ f, t }) => ({ key: f.district, cells: [
+      <Table heads={['District', 'Zone', 'AIC', 'Submitted', 'ZIC approved', 'GM decided', 'Status', 'Since', '']} rows={rows.map(({ f, t }) => ({ key: f.district, cells: [
         <b>{hi(f.district)}</b>, hi(zoneOf(f.district)), f.aic || 'तय नहीं', <When entry={t.aic} />, <When entry={t.zic} />, <When entry={t.gm} />,
         <Stage stage={f.stage} />, t.last ? dateTime(t.last.at) : 'शुरू नहीं हुआ',
         <Link className="link" to={`/forms/${encodeURIComponent(f.district)}`}>Open</Link>,

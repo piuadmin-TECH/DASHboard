@@ -253,7 +253,7 @@ def save_form(district: str, period: str, body: Save, user=Depends(reader)):
     if role == "AIC" and (body.remarks or body.marks):
         raise HTTPException(403, "Your role cannot do this.")
     if body.topics != len(rules.TOPICS):
-        raise HTTPException(422, "The form has a new point 11 for SC. Reload this page to go on. Your typing is kept on this device.")
+        raise HTTPException(422, "The form has two new points, 18 and 19. Reload this page to go on. Your typing is kept on this device.")
     if any(i not in range(len(rules.TOPICS)) for i in [*body.answers, *body.remarks, *body.marks]):
         raise HTTPException(422, "Unknown topic.")
     with db.tx() as c:

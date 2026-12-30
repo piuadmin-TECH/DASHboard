@@ -184,9 +184,9 @@ def test_downloads(world):
     q = {**W, "district": "Bundi"}
     x = a.get("/api/export", params={**q, "format": "xlsx"})
     sheet = openpyxl.load_workbook(io.BytesIO(x.content)).active
-    assert sheet.max_row == 19 and sheet["K2"].value == "=1+1" and sheet["K2"].data_type == "s"
+    assert sheet.max_row == 1 + len(rules.TOPICS) and sheet["K2"].value == "=1+1" and sheet["K2"].data_type == "s"
     w = Document(io.BytesIO(a.get("/api/export", params={**q, "format": "docx"}).content))
-    assert len(w.tables[0].rows) == 19 and "बूंदी" in w.paragraphs[0].text
+    assert len(w.tables[0].rows) == 1 + len(rules.TOPICS) and "बूंदी" in w.paragraphs[0].text
     assert world("ZIC-02").get("/api/export", params={**q, "format": "docx"}).status_code == 404
 
 
@@ -308,7 +308,7 @@ def test_excel_files_follow_the_forms(world, tmp_path):
     assert not (place / "Bundi.xlsx").exists()
     act(aic, "Bundi", "submit")
     rows = list(openpyxl.load_workbook(place / "Bundi.xlsx").active.values)
-    assert len(rows) == 19 and rows[1][4] == "AIC-007" and rows[1][5] and rows[10][9] == "Heading"
+    assert len(rows) == 1 + len(rules.TOPICS) and rows[1][4] == "AIC-007" and rows[1][5] and rows[10][9] == "Heading"
     period = openpyxl.load_workbook(place / "all-districts.xlsx").active
     assert "बूंदी" in {r[0] for r in period.values}
     assert act(zic, "Bundi", "remove").status_code == 422
@@ -361,8 +361,8 @@ def test_months_come_before_old_weeks(world):
 
 
 def answers(**scores):
-    """18 finished answers with score 0, except t5=-2 and so on."""
-    out = [{**good("Kota"), "score": 0, "title": f"H{i}"} for i in range(18)]
+    """Finished answers with score 0, except t5=-2 and so on."""
+    out = [{**good("Kota"), "score": 0, "title": f"H{i}"} for i in range(len(rules.TOPICS))]
     for k, v in scores.items():
         out[int(k[1:])] = {**out[int(k[1:])], **({"none": True, "score": None} if v is None else {"score": v})}
     return out
@@ -375,7 +375,7 @@ def test_summary_follows_its_rules():
     text = summary.one(answers(t13=-2, t7=-1, t8=-1, t16=-1, t6=2, t5=1, t1=-2, t9=None))
     assert text[1] == names[13] and text[3] == names[6]  # the bold words: worst and best
     s = summary.plain(text)
-    assert s.startswith("13 मुद्दों में से 4 राज्य सरकार के लिए नकारात्मक हैं।") and "(−2) है: “H13”।" in s  # a party is not an issue
+    assert s.startswith("15 मुद्दों में से 4 राज्य सरकार के लिए नकारात्मक हैं।") and "(−2) है: “H13”।" in s  # a party is not an issue
     assert f"इसके बाद {names[7]} (−1): “H7” और {names[8]} (−1): “H8”।" in s and f"{names[16]} में भी स्कोर शून्य से नीचे है।" in s
     assert "भाजपा −2, कांग्रेस 0" in s and f"{names[9]} में बताने योग्य कुछ नहीं।" in s
     s = summary.plain(summary.one(answers(t13=-2, t7=-1, t8=-1, t16=-1, t6=2, t5=1), short=True))
@@ -415,12 +415,12 @@ def test_reports_at_four_levels(world):
     book = lambda r: openpyxl.load_workbook(io.BytesIO(r.content))
     sent = [d for d in gm.get("/api/summary", params=W).json()["districts"]]
     state = book(get("state"))
-    assert state.worksheets[0].max_row == 2 + len(rules.DISTRICTS) and state.worksheets[1].max_row == 1 + 18 * len(sent)
+    assert state.worksheets[0].max_row == 2 + len(rules.DISTRICTS) and state.worksheets[1].max_row == 1 + len(rules.TOPICS) * len(sent)
     kota = book(get("division", "Kota"))
     assert {r[0] for r in list(kota.worksheets[1].values)[1:]} == {rules.HINDI[d] for d in rules.ZONES["Kota"] if d in sent}
     assert "रिपोर्ट नहीं" in [r[3] for r in kota.worksheets[0].values]  # Bundi
     one = book(get("district", "Kota"))
-    assert one.worksheets[0].max_row == 2 and one.worksheets[1].max_row == 19
+    assert one.worksheets[0].max_row == 2 and one.worksheets[1].max_row == 1 + len(rules.TOPICS)
     assert "समीक्षाधीन" in one.worksheets[0]["D2"].value
     form_ = form(gm, "Kota")
     for ac in rules.ACS["Kota"]:
@@ -429,7 +429,7 @@ def test_reports_at_four_levels(world):
         assert [row[6] for row in list(book(r).worksheets[1].values)[1:]] == [rules.TOPICS[i] for i in named]
         assert get("ac", str(ac), "docx").status_code == 200
     w = Document(io.BytesIO(get("division", "Kota", "docx").content))
-    assert w.paragraphs[0].text == "कोटा संभाग रिपोर्ट" and len(w.tables) == 1 + kota.worksheets[1].max_row // 18
+    assert w.paragraphs[0].text == "कोटा संभाग रिपोर्ट" and len(w.tables) == 1 + kota.worksheets[1].max_row // len(rules.TOPICS)
     assert get("state", format="docx").status_code == 200
     for level, name in (("ac", "999"), ("ac", ""), ("district", "Nowhere"), ("district", "Bundi"), ("division", "x")):
         assert get(level, name).status_code == 404
@@ -625,7 +625,7 @@ def test_each_aic_of_a_shared_district_has_an_own_form(world):
     assert [r["district"] for r in now] == ["Bundi"] and set(now[0]["scores"]) == {.5}
 
     book = lambda **p: openpyxl.load_workbook(io.BytesIO(gm.get("/api/report", params={**W, "format": "xlsx", **p}).content))
-    assert book(level="district", name="Bundi").worksheets[1].max_row == 1 + 2 * 18
+    assert book(level="district", name="Bundi").worksheets[1].max_row == 1 + 2 * len(rules.TOPICS)
     assert {r[0] for r in list(book(level="ac", name=str(b[0])).worksheets[1].values)[1:]} == {"बूंदी (भाग 2)"}
     assert gm.get("/api/report", params={**W, "format": "docx", "level": "district", "name": "Bundi"}).status_code == 200
     told = {n["district"] for n in other.get("/api/notifications").json()}
@@ -757,7 +757,7 @@ def test_two_saves_of_the_same_copy(world):
 
 def test_reports_of_the_old_database_move_over(tmp_path):
     """The columns are those of the last version with SQLite and PostgreSQL."""
-    blank, now = json.dumps(rules.blank_answers()), W["period"]
+    blank, now = json.dumps(rules.blank_answers()[:18]), W["period"]  # it had 18 topics
     con = sqlite3.connect(tmp_path / "old.db")
     con.executescript("""
         CREATE TABLE users(id, role, password, active, must_change, failures, locked_until);
@@ -781,7 +781,7 @@ def test_reports_of_the_old_database_move_over(tmp_path):
     s = TestClient(main.app, headers={"x-alphanode": "1"})
     assert s.post("/api/sign-in", json={"id": "AIC-007", "password": PW}).status_code == 200
     f = form(s, "Kota")
-    assert (f["version"], f["fix"], f["remarks"], f["acs"]) == (7, [3], {"3": {"ZIC": "Which village?"}}, rules.ACS["Kota"])
+    assert (f["version"], f["fix"], f["remarks"], f["acs"]) == (8, [3, 17, 18], {"3": {"ZIC": "Which village?"}}, rules.ACS["Kota"])
     assert save(s, "Kota", answers={3: good("Kota")}).status_code == 200
     assert s.get("/api/notifications").json()[0]["id"] == 9
     with db.tx() as c:
@@ -789,6 +789,31 @@ def test_reports_of_the_old_database_move_over(tmp_path):
         assert c.history.find_one(sort=[("_id", -1)])["_id"] == 42
     with pytest.raises(SystemExit):
         move_to_mongodb.move(str(tmp_path / "old.db"))  # never over other people's work
+
+
+def test_forms_with_18_topics_get_the_two_new_ones(world):
+    old = [{**good("Kota"), "title": f"H{i}"} for i in range(18)]
+    with db.tx() as c:
+        c.forms.update_one({"district": "Kota", **W}, {"$set": {
+            "stage": "returned_aic", "draft": old, "sent": old, "remarks": {"17": {"ZIC": "Where?"}, "3": {"ZIC": "Who?"}},
+            "marks": {"points": {"17": {"ZIC": "back"}, "16": {"ZIC": "ok"}}, "fix": [17], "open": [17]}}})
+        c.approved_forms.insert_one({"district": "Kota", **W, "answers": old})
+        c.add("reopened_forms", [{"district": "Kota", **W, "answers": old}])
+    db.init()
+    with db.tx(read=True) as c:
+        row, saved = c.forms.find_one({"district": "Kota", **W}), c.counters.find_one({"_id": "reopened_forms"})
+        new = [row["draft"], row["sent"], c.approved_forms.find_one({"district": "Kota", **W})["answers"], c.reopened_forms.find_one({"_id": saved["n"]})["answers"]]
+    for answers_ in new:
+        assert answers_ == [*old[:17], *rules.blank_answers()[17:19], old[17]]  # "अन्य" is still the last one
+    assert row["remarks"] == {"19": {"ZIC": "Where?"}, "3": {"ZIC": "Who?"}}
+    assert row["marks"] == {"points": {"19": {"ZIC": "back"}, "16": {"ZIC": "ok"}}, "fix": [17, 18, 19], "open": [19]}
+    db.init()  # the next start changes nothing
+    with db.tx(read=True) as c:
+        assert c.forms.find_one({"district": "Kota", **W}) == row
+    aic = world("AIC-007")  # the new points are not locked, so the returned form can be finished
+    assert act(aic, "Kota", "submit").status_code == 422
+    assert save(aic, "Kota", answers={i: good("Kota") for i in (17, 18)}).status_code == 200
+    assert act(aic, "Kota", "submit").status_code == 200
 
 
 # ---------- the activity record, passwords, backups
