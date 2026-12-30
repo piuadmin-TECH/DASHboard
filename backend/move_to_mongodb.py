@@ -64,6 +64,7 @@ def move(source):
                 collection.insert_many(rows)
                 if type(rows[0].get("_id")) is int:
                     c.counters.update_one({"_id": table}, {"$set": {"n": max(r["_id"] for r in rows)}}, upsert=True)
+        db.add_new_topics(c)  # the old version had 18
     return {table: len(rows) for table, rows in old.items()}
 
 

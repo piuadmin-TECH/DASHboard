@@ -44,6 +44,7 @@ from pymongo.uri_parser import parse_uri
 from pymongo.write_concern import WriteConcern
 
 import areas
+import rules
 
 load_dotenv(Path.home() / ".alphanode.env")  # a setting that is there already wins
 
@@ -114,7 +115,27 @@ def init():
     d.notifications.create_index([("user_id", 1), ("_id", -1)])
     d.counters.update_one({"_id": "writer"}, {"$setOnInsert": {"n": 0}}, upsert=True)
     with tx() as c:
+        add_new_topics(c)
         areas.start(c)
+
+
+def add_new_topics(c):
+    """Forms saved with 18 topics get the new 18 and 19, empty, and their old 18 becomes 20. Does nothing the next time."""
+    def move(topic):
+        return 19 if int(topic) == 17 else int(topic)
+
+    for r in c.forms.find({"draft": {"$size": 18}}):
+        marks = rules.get_marks(r["marks"])
+        fix = [move(i) for i in marks["fix"]]
+        c.forms.update_one({"_id": r["_id"]}, {"$set": {
+            "draft": rules.with_new_topics(r["draft"]), "sent": rules.with_new_topics(r["sent"]),
+            "remarks": {str(move(i)): v for i, v in r["remarks"].items()},
+            "marks": {**marks, "points": {str(move(i)): v for i, v in marks["points"].items()}, "open": [move(i) for i in marks["open"]],
+                      # the new topics are empty, so they must not be locked while a returned form is corrected
+                      "fix": sorted({*fix, 17, 18}) if fix else []}}, "$inc": {"version": 1}})
+    for collection in (c.approved_forms, c.reopened_forms):
+        for r in collection.find({"answers": {"$size": 18}}):
+            collection.update_one({"_id": r["_id"]}, {"$set": {"answers": rules.with_new_topics(r["answers"])}})
 
 
 class _Collection:

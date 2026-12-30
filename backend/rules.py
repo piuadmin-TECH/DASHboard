@@ -37,13 +37,15 @@ TOPICS = [  # as shown on the form; the short English names for charts are in fr
     "युवा एवं रोजगार",
     "किसान एवं सिंचाई",
     "जनजातीय यथास्थिति, मुद्दे एवं रुझान",
-    "अनुसूचित जाति (एससी): यथास्थिति, मुद्दे एवं रुझान",
+    "अनुसूचित जनजाति (एसटी): यथास्थिति, मुद्दे एवं रुझान",
     "महिला सुरक्षा एवं कल्याण",
     "अन्य पिछड़ा वर्ग (ओबीसी): गुर्जर एवं जाट समुदाय के रुझान तथा मुद्दे",
     "सामान्य वर्ग के रुझान एवं मुद्दे",
     "जल संबंधी मुद्दे",
     "वर्तमान विधायक की सक्रियता एवं गतिविधियाँ",
     "नवीनतम राजनीतिक घटनाक्रम",
+    "भ्रष्टाचार",
+    "पर्यावरण",
     "अन्य",
 ]
 
@@ -133,6 +135,11 @@ def zone_of(name):
 
 def blank_answers():
     return [{"acs": [], "score": None, "change": "", "title": "", "details": "", "none": False} for _ in TOPICS]
+
+
+def with_new_topics(answers):
+    """Answers saved when the form had 18 topics: 18 and 19 were added before the last one, which is now 20."""
+    return [*answers[:17], *blank_answers()[17:19], answers[17]] if answers and len(answers) == 18 else answers
 
 
 def clean_text(value, limit=4000):
