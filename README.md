@@ -40,6 +40,22 @@ Every push to that branch updates the site. A paid plan keeps it awake, and is t
 Other settings on Render: `ALPHANODE_WORKER_KEY` turns on summary drafts, see `ai/worker.py`. For a test site with made-up reports, set `DEMO_SECRET` (at least 20
 random characters, from which every demo password is worked out) and start with `python seed.py --online` in place of `--empty`.
 
+## Sign in with Google
+
+People can sign in with their company Google account as well as with a username and password. Both give a session of
+6 hours at most, and turning someone off on the Users page stops them at their next click.
+
+1. In Google Cloud (a project of the alphanc.in organisation): Google Auth Platform > Branding, audience **Internal**; then
+   Clients > Create client > **Web application**. Under Authorised JavaScript origins add the site's address, such as
+   `https://alphanode-live.onrender.com`, and `http://localhost:5173` for trying it on your computer. No redirect URI is needed.
+2. On Render, Environment: `GOOGLE_CLIENT_ID` = the client ID (it ends in `.apps.googleusercontent.com`; it is not a secret).
+   `GOOGLE_DOMAIN` is `alphanc.in` unless set. On your computer put the same line in `.alphanode.env`.
+3. On the Users page, give each person their @alphanc.in email. Only an account with that email gets in, and an email can be on
+   one account only.
+
+The server checks Google's signature, the client ID, the expiry, that the email is verified and that the account is in the
+alphanc.in Google Workspace (`backend/google_login.py`). Without `GOOGLE_CLIENT_ID` the Google button is not shown.
+
 ## Where things are
 
 | File | What it does |
@@ -48,6 +64,7 @@ random characters, from which every demo password is worked out) and start with 
 | `backend/main.py` | The API: sign-in, forms, approval, downloads, people |
 | `backend/db.py` | The database: what is in each collection, and how changes are saved. `approved_forms` is the approved database |
 | `backend/auth.py` | Passwords, sessions, account locking |
+| `backend/google_login.py` | Checks a Google sign-in |
 | `backend/export.py` | Excel and Word layout |
 | `backend/store.py` | Saves every submitted form in `backend/excel/<month>/` |
 | `backend/activity.py` | The record of sign-ins, downloads and changes to people. Only the Super Admin sees it |

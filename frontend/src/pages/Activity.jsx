@@ -4,7 +4,7 @@ import { Head, Message, Table } from '../components/ui.jsx'
 import { dateTime } from '../logic.js'
 
 const WHAT = {
-  sign_in: 'Signed in', sign_out: 'Signed out', wrong_password: 'Wrong password', locked: 'Locked after 5 wrong passwords',
+  sign_in: 'Signed in', sign_in_google: 'Signed in with Google', google_unknown: 'Google sign-in refused, the email is on no account', user_email: 'Changed Google account of', sign_out: 'Signed out', wrong_password: 'Wrong password', locked: 'Locked after 5 wrong passwords',
   refused_off: 'Tried to sign in, account is off', password_changed: 'Changed own password', password_reset: 'Gave a new password to',
   download: 'Downloaded', user_added: 'Added user', user_on: 'Turned on account', user_off: 'Turned off account',
   user_districts: 'Changed districts of', mapping: 'Changed the mapping of', summary_approved: 'Approved the summary of', backup: 'Backup saved', backup_failed: 'Backup failed',

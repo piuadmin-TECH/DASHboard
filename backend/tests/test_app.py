@@ -15,7 +15,7 @@ from docx import Document
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-import areas, auth, backup, db, drafts, main, move_to_mongodb, rules, seed, summary  # noqa: E402
+import areas, auth, backup, db, drafts, google_login, main, move_to_mongodb, rules, seed, summary  # noqa: E402
 
 PW = "sample-password"
 # The tests use the MongoDB of MONGODB_URL, or the one on this computer, in databases of their own. They never open "alphanode".
@@ -1040,3 +1040,117 @@ def test_a_division_is_written_from_the_approved_summaries_of_its_districts(worl
     assert gm.post("/api/summaries", params=W, json=ask).status_code == 422  # drafting is off, writing by hand is not
     assert gm.post("/api/summaries", params=W, json={**ask, "action": "approve", "text": "संभाग की बात।"}).json() == {"ok": True}
     assert gm.get("/api/summary", params=W).json()["zones"]["Kota"] == ["संभाग की बात।"]
+
+
+# ---------- Sign in with Google
+
+class FakeGoogle:
+    """Signs ID tokens with a key of its own, which the server then takes for one of Google's."""
+
+    def __init__(self, monkeypatch):
+        import base64 as b64
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding, rsa
+        self.key, self.other = (rsa.generate_private_key(public_exponent=65537, key_size=2048) for _ in range(2))
+        self.b64 = lambda raw: b64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+        self.hashes, self.padding = hashes, padding
+        n = self.key.public_key().public_numbers()
+        jwk = {"kty": "RSA", "kid": "k1", "alg": "RS256", "n": self.b64(n.n.to_bytes(256, "big")), "e": self.b64(n.e.to_bytes(3, "big"))}
+        monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client.apps.googleusercontent.com")
+        monkeypatch.delenv("GOOGLE_DOMAIN", raising=False)
+        monkeypatch.setattr(google_login, "KEYS", google_login._Keys(fetch=lambda: ({"keys": [jwk]}, 3600)))
+
+    def token(self, email="ravi@alphanc.in", key=None, alg="RS256", **claims):
+        now = int(time.time())
+        body = {"iss": "https://accounts.google.com", "aud": "test-client.apps.googleusercontent.com", "sub": "1", "email": email,
+                "email_verified": True, "hd": "alphanc.in", "iat": now, "exp": now + 3600, **claims}
+        body = {k: v for k, v in body.items() if v is not None}
+        start = f"{self.b64(json.dumps({'alg': alg, 'kid': 'k1', 'typ': 'JWT'}).encode())}.{self.b64(json.dumps(body).encode())}"
+        sig = (key or self.key).sign(start.encode(), self.padding.PKCS1v15(), self.hashes.SHA256())
+        return f"{start}.{self.b64(sig)}"
+
+
+def test_google_tokens_are_checked(monkeypatch):
+    g = FakeGoogle(monkeypatch)
+    assert google_login.check(g.token("Ravi@AlphaNC.in")) == "ravi@alphanc.in"
+    refused = {
+        "signed by someone else": g.token(key=g.other),
+        "for another app": g.token(aud="someone-else"),
+        "not by Google": g.token(iss="https://evil.example"),
+        "expired": g.token(exp=int(time.time()) - 3600),
+        "email not verified": g.token(email_verified=False),
+        "a personal Gmail": g.token("ravi@gmail.com", hd=None),
+        "another Workspace": g.token("ravi@other.in", hd="other.in"),
+        "the domain claimed without its email": g.token("ravi@gmail.com"),
+        "no algorithm": g.token(alg="none"),
+        "rubbish": "a.b.c",
+    }
+    for what, token in refused.items():
+        try:
+            google_login.check(token)
+        except google_login.Refused:
+            continue
+        pytest.fail(f"took a token {what}")
+    with pytest.raises(google_login.Refused) as e:
+        google_login.check(g.token("ravi@gmail.com", hd=None))
+    assert e.value.wrong_domain
+    monkeypatch.delenv("GOOGLE_CLIENT_ID")
+    with pytest.raises(google_login.Refused):
+        google_login.check(g.token())
+
+
+def test_sign_in_with_google(world, monkeypatch):
+    g = FakeGoogle(monkeypatch)
+
+    def google(token):
+        s = TestClient(main.app, headers={"x-alphanode": "1"})
+        s.answer = s.post("/api/sign-in/google", json={"credential": token})
+        return s
+
+    assert TestClient(main.app).get("/api/sign-in/options").json() == {"google_client_id": "test-client.apps.googleusercontent.com", "google_domain": "alphanc.in"}
+    assert google(g.token()).answer.status_code == 401  # on no account yet
+    adm = world("ADM-01")
+    assert adm.patch("/api/users/AIC-007", json={"email": "ravi@gmail.com"}).status_code == 422
+    assert adm.patch("/api/users/AIC-007", json={"email": " Ravi@alphanc.in "}).status_code == 200
+    assert adm.patch("/api/users/GM-01", json={"email": "ravi@alphanc.in"}).status_code == 409  # on one account only
+    assert next(u for u in adm.get("/api/users").json() if u["id"] == "AIC-007")["email"] == "ravi@alphanc.in"
+
+    a = google(g.token())
+    assert a.answer.status_code == 200 and a.get("/api/me").json()["districts"] == ["Bundi", "Kota"]
+    cookie = a.answer.headers["set-cookie"].lower()
+    assert f"max-age={6 * 3600}" in cookie and "httponly" in cookie and "samesite=strict" in cookie
+    with db.tx(read=True) as c:
+        s = c.sessions.find_one({"user_id": "AIC-007", "method": "google"})
+        assert s["expires"] - time.time() <= 6 * 3600
+    assert google(g.token("ravi@gmail.com", hd=None)).answer.json()["detail"] == "Use your @alphanc.in Google account."
+    assert google(g.token(key=g.other)).answer.status_code == 401
+
+    # A temporary password does not hold up someone who signed in with Google
+    made = adm.post("/api/users", json={"id": "AIC-901", "role": "AIC", "districts": ["Baran"], "email": "meera@alphanc.in"}).json()
+    assert made["id"] == "AIC-901"
+    m = google(g.token("meera@alphanc.in"))
+    assert m.get("/api/forms", params=W).status_code == 200
+    assert world("AIC-901", made["password"]).get("/api/forms", params=W).status_code == 403  # with the password it still does
+
+    # Turned off: the open session stops at the next request, and Google cannot open a new one
+    adm.patch("/api/users/AIC-007", json={"active": False})
+    assert a.get("/api/me").status_code == 401
+    assert google(g.token()).answer.json()["detail"] == "Your account is turned off. Ask the Super Admin."
+    adm.patch("/api/users/AIC-007", json={"active": True})
+    a = google(g.token())
+    assert a.get("/api/me").status_code == 200
+
+    # A new email ends the sessions of the old Google account, not the password ones
+    p = world("AIC-007")
+    adm.patch("/api/users/AIC-007", json={"email": ""})
+    assert a.get("/api/me").status_code == 401 and p.get("/api/me").status_code == 200
+    assert google(g.token()).answer.status_code == 401
+    acts = [r["action"] for r in adm.get("/api/activity").json()["rows"]]
+    assert {"sign_in_google", "google_unknown", "user_email"} <= set(acts)
+
+
+def test_sessions_last_6_hours_at_most(world):
+    assert auth.SESSION_SECONDS <= 6 * 3600
+    world("GM-01")
+    with db.tx(read=True) as c:
+        assert c.sessions.find_one({"user_id": "GM-01"})["expires"] - time.time() <= 6 * 3600
