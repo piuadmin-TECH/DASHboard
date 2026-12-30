@@ -69,6 +69,7 @@ alphanc.in Google Workspace (`backend/google_login.py`). Without `GOOGLE_CLIENT_
 | `backend/store.py` | Saves every submitted form in `backend/excel/<month>/` |
 | `backend/activity.py` | The record of sign-ins, downloads and changes to people. Only the Super Admin sees it |
 | `backend/backup.py` | Locked backups of the database, and how to open one |
+| `backend/reset_to_idi_db.py` | Once, before real use: clears the test data and sets the people and mapping of IDI_DB |
 | `dev.py` | Runs everything on your computer, for changing it |
 | `render.yaml` | How Render builds and starts the site |
 | `backend/move_to_mongodb.py` | Copies everything over from the version with SQLite or PostgreSQL |
@@ -142,5 +143,10 @@ On Windows write `..\.venv\Scripts\python`. They use the MongoDB of `.alphanode.
 - Use a paid Render plan and an Atlas cluster with daily backups. The free ones have neither.
 - For your own copies, use `backend/backup.py`. They are locked with a key; `backend/excel/` on your computer is not, so keep it private.
 - There is no monthly cut-off or reminder message yet.
+- To clear the test data and set the people and mapping of IDI_DB, take a backup with `backend/backup.py`, then run
+  `python reset_to_idi_db.py MAPPING.json` in `backend`. That run only lists what it would delete and make. Add `--apply`
+  and type DELETE to do it. Everything goes except ADM-01 and the activity record. Each person gets a login with their
+  company email for Google sign-in, and vacant posts get none. MAPPING.json holds everyone's email, so keep it outside the
+  project; files named `idi-db-*.json` are never uploaded. Deploying never runs this script.
 
 Constituency outlines: [DataMeet](https://github.com/datameet/maps), CC BY 2.5 IN.

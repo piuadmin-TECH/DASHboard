@@ -8,3 +8,4 @@ backend/excel/
 *.docx
 backup-key.txt
 *.locked
+idi-db-*.json
