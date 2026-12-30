@@ -12,5 +12,9 @@ services:
     envVars:
       - key: MONGODB_URL
         sync: false # Render asks for it. Never write it in this file
+      - key: GOOGLE_CLIENT_ID
+        sync: false # the OAuth web client ID from Google Cloud, for Sign in with Google. Leave empty to hide the button
+      - key: GOOGLE_DOMAIN
+        value: alphanc.in # only Google Workspace accounts of this domain may sign in with Google
       - key: ALPHANODE_HTTPS
         value: "1"

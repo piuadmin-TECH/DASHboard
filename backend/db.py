@@ -7,8 +7,9 @@ several changes together. Atlas always is one; a MongoDB on this computer is mad
 
 The collections, and what _id is in each:
 
-  users           the login, such as AIC-007. Also role, password, active, must_change, failures, locked_until
-  sessions        a fingerprint of the cookie. user_id, expires
+  users           the login, such as AIC-007. Also role, password, active, must_change, failures, locked_until, and
+                  email (the company Google account for Google sign-in; missing when there is none, never on two people)
+  sessions        a fingerprint of the cookie. user_id, expires, method (password or google)
   areas           the name of a form, such as "Kota 1". district, acs (its constituencies). The forms of each month
   seats           role, district (the name of a form), user_id. One AIC and one ZIC for each form; a person may hold several
   forms           one for each district (the name of a form) and period:
@@ -110,6 +111,10 @@ def init():
     for name, fields in UNIQUE.items():
         d[name].create_index([(f, 1) for f in fields], unique=True)
     d.sessions.create_index("user_id")
+    try:  # an email is on one account only. The Users page checks it too, so a refused index does not stop the start
+        d.users.create_index("email", unique=True, partialFilterExpression={"email": {"$gt": ""}})
+    except PyMongoError as e:
+        print("The index of users.email could not be made:", e)
     d.forms.create_index("period")
     d.history.create_index([("period", 1), ("district", 1), ("_id", 1)])
     d.notifications.create_index([("user_id", 1), ("_id", -1)])

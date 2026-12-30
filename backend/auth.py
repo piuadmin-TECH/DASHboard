@@ -17,7 +17,7 @@ import rules
 
 COOKIE = "alphanode_session"
 LOG = logging.getLogger("uvicorn.error")
-SESSION_SECONDS = 12 * 3600
+SESSION_SECONDS = 6 * 3600  # a session ends 6 hours after sign-in, however it was made
 MAX_FAILURES, LOCK_SECONDS = 5, 15 * 60
 
 
@@ -39,8 +39,10 @@ def token_hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def new_user(user_id, role, password, must_change=False):
-    return {"_id": user_id, "role": role, "password": password, "active": True, "must_change": must_change, "failures": 0, "locked_until": 0}
+def new_user(user_id, role, password, must_change=False, email=""):
+    """email: the person's company Google account, for Google sign-in. Left out when there is none."""
+    row = {"_id": user_id, "role": role, "password": password, "active": True, "must_change": must_change, "failures": 0, "locked_until": 0}
+    return {**row, "email": email} if email else row
 
 
 def temporary_password():
@@ -100,11 +102,54 @@ def sign_in(user_id, password):
             activity.add(c, u["_id"], "refused_off")
             return None
         c.users.update_one({"_id": u["_id"]}, {"$set": {"failures": 0, "locked_until": 0}})
-        c.sessions.delete_many({"expires": {"$lt": now}})
-        token = secrets.token_urlsafe(32)
-        c.sessions.insert_one({"_id": token_hash(token), "user_id": u["_id"], "expires": now + SESSION_SECONDS})
-        activity.add(c, u["_id"], "sign_in")
-        return token
+        return _start(c, u["_id"], "password")
+
+
+def _start(c, user_id, method):
+    now = time.time()
+    c.sessions.delete_many({"expires": {"$lt": now}})
+    token = secrets.token_urlsafe(32)
+    c.sessions.insert_one({"_id": token_hash(token), "user_id": user_id, "expires": now + SESSION_SECONDS, "method": method})
+    activity.add(c, user_id, "sign_in" if method == "password" else "sign_in_google")
+    return token
+
+
+class NotListed(Exception):
+    """A good company Google account whose email is on no one's account on the Users page."""
+
+
+class TurnedOff(Exception):
+    """The account of this email is turned off on the Users page."""
+
+
+def google_sign_in(email):
+    """Returns a session token for the person whose account has this verified company email. Raises NotListed or TurnedOff.
+    Google already checked the person, so the password, its lock and a temporary password do not matter here."""
+    with db.tx() as c:  # a refusal is recorded too, so it must not raise inside, which would undo the record
+        u = c.users.find_one({"email": email})
+        if not u:
+            activity.add(c, email, "google_unknown")
+            refused = NotListed
+        elif not u["active"]:
+            activity.add(c, u["_id"], "refused_off", "Google")
+            refused = TurnedOff
+        else:
+            return _start(c, u["_id"], "google")
+    LOG.info("Google sign-in refused: %s", refused.__name__)
+    raise refused()
+
+
+EMAIL = re.compile(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}")
+
+
+def clean_email(email, domain):
+    """An email for the Users page in small letters, or "" to remove it. Raises ValueError with the reason."""
+    email = (email or "").strip().lower()
+    if email and not EMAIL.fullmatch(email):
+        raise ValueError("This is not an email address.")
+    if email and not email.endswith("@" + domain):
+        raise ValueError(f"Use the person's @{domain} email.")
+    return email
 
 
 class Scope:
@@ -123,7 +168,7 @@ def signed_in(request: Request):
     token = request.cookies.get(COOKIE, "")
     with db.tx(read=True) as c:
         session = c.sessions.find_one({"_id": token_hash(token), "expires": {"$gt": time.time()}})
-        u = session and c.users.find_one({"_id": session["user_id"], "active": True})
+        u = session and c.users.find_one({"_id": session["user_id"], "active": True})  # turned off: refused at once
         if not u:
             raise HTTPException(401, "Please sign in.")
         if u["role"] in ("GM", "Super Admin"):
@@ -131,7 +176,9 @@ def signed_in(request: Request):
         else:
             districts = [r["district"] for r in c.seats.find({"user_id": u["_id"], "role": u["role"]}).sort("district")]
         now = set(areas.names(c))
-    return {"id": u["_id"], "role": u["role"], "districts": districts, "scope": Scope(districts, now), "must_change": u["must_change"]}
+    # Someone who signed in with Google does not use the temporary password, so it does not hold them up.
+    must_change = u["must_change"] and session.get("method") != "google"
+    return {"id": u["_id"], "role": u["role"], "districts": districts, "scope": Scope(districts, now), "must_change": must_change}
 
 
 def needs(*roles):

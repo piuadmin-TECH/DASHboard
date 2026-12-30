@@ -17,6 +17,7 @@ import auth
 import db
 import drafts
 import export
+import google_login
 import rules
 import store
 import summary
@@ -164,6 +165,10 @@ class SignIn(BaseModel):
     password: str = Field(max_length=200)
 
 
+class GoogleSignIn(BaseModel):
+    credential: str = Field(max_length=4096)  # the ID token that Google's button gives the page
+
+
 class NewPassword(BaseModel):
     current: str = Field(max_length=200)
     new: str = Field(max_length=200)
@@ -177,6 +182,32 @@ def sign_in(body: SignIn, response: Response):
         raise HTTPException(401, f"This account is locked after 5 wrong tries. Try again in {e.minutes} minute{'s' * (e.minutes > 1)}.")
     if not token:
         raise HTTPException(401, "The username or password is wrong. Press Show to check what you typed. Five wrong tries lock the account for 15 minutes.")
+    response.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_SECONDS, httponly=True, samesite="strict", secure=HTTPS)
+    return {"ok": True}
+
+
+@app.get("/api/sign-in/options")
+def sign_in_options():
+    """What the sign-in page shows. Open to everyone: a client ID is not a secret."""
+    return {"google_client_id": google_login.client_id() or None, "google_domain": google_login.domain()}
+
+
+@app.post("/api/sign-in/google")
+def sign_in_google(body: GoogleSignIn, response: Response):
+    """Also the way in for the phone app later: it sends the same ID token."""
+    try:
+        email = google_login.check(body.credential)
+    except google_login.Refused as e:
+        auth.LOG.info("Google sign-in refused: %s", e.reason)
+        if e.wrong_domain:
+            raise HTTPException(401, f"Use your @{google_login.domain()} Google account.")
+        raise HTTPException(401, "Google could not confirm this sign-in. Try again, or sign in with your username and password.")
+    try:
+        token = auth.google_sign_in(email)
+    except auth.NotListed:
+        raise HTTPException(401, f"{email} is not on the staff list yet. Ask the Super Admin to add it to your account.")
+    except auth.TurnedOff:
+        raise HTTPException(401, "Your account is turned off. Ask the Super Admin.")
     response.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_SECONDS, httponly=True, samesite="strict", secure=HTTPS)
     return {"ok": True}
 
@@ -671,10 +702,12 @@ class NewUser(BaseModel):
     role: Literal["AIC", "ZIC", "GM", "Super Admin"]
     districts: list[str] = []
     password: str = Field("", max_length=200)  # empty: make one
+    email: str = Field("", max_length=120)  # the company Google account, for Google sign-in
 
 
 class EditUser(BaseModel):
     active: bool | None = None
+    email: str | None = Field(None, max_length=120)  # "" removes it
     districts: list[str] | None = None
     was: list[str] | None = None  # the districts the page showed, so that two changes do not undo each other
 
@@ -683,7 +716,7 @@ def user_list(c):
     held = {}
     for r in c.seats.find().sort("district"):
         held.setdefault(r["user_id"], []).append(r["district"])
-    return [{"id": u["_id"], "role": u["role"], "active": u["active"], "districts": held.get(u["_id"], [])}
+    return [{"id": u["_id"], "role": u["role"], "active": u["active"], "email": u.get("email", ""), "districts": held.get(u["_id"], [])}
             for u in c.users.find().sort([("role", 1), ("_id", 1)])]
 
 
@@ -696,6 +729,18 @@ def assign(c, user_id, role, districts):
     c.seats.delete_many({"$or": [{"user_id": user_id}, {"role": role, "district": {"$in": districts}}]})
     if districts:
         c.seats.insert_many([{"role": role, "district": d, "user_id": user_id} for d in set(districts)])
+
+
+def set_email(c, user_id, email):
+    """Checks the email and that no one else has it. Returns it in small letters, or "" for none."""
+    try:
+        email = auth.clean_email(email, google_login.domain())
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    other = email and c.users.find_one({"email": email, "_id": {"$ne": user_id}})
+    if other:
+        raise HTTPException(409, f"{email} is already on {other['_id']}.")
+    return email
 
 
 def find_user(c, user_id):
@@ -722,9 +767,10 @@ def add_user(body: NewUser, me=Depends(admin)):
     with db.tx() as c:
         if c.users.find_one({"_id": user_id}):
             raise HTTPException(409, f"{user_id} already exists.")
-        c.users.insert_one(auth.new_user(user_id, body.role, auth.hash_password(password), must_change=True))
+        email = set_email(c, user_id, body.email)
+        c.users.insert_one(auth.new_user(user_id, body.role, auth.hash_password(password), must_change=True, email=email))
         assign(c, user_id, body.role, body.districts)
-        activity.add(c, me["id"], "user_added", f"{user_id}, {body.role}" + "".join(f", {d}" for d in sorted(body.districts)))
+        activity.add(c, me["id"], "user_added", f"{user_id}, {body.role}" + "".join(f", {d}" for d in sorted(body.districts)) + (f", {email}" if email else ""))
         return {"id": user_id, "password": password, "users": user_list(c)}
 
 
@@ -739,6 +785,12 @@ def edit_user(user_id: str, body: EditUser, me=Depends(admin)):
             if not body.active:
                 c.sessions.delete_many({"user_id": user_id})
             activity.add(c, me["id"], "user_on" if body.active else "user_off", user_id)
+        if body.email is not None and body.email.strip().lower() != u.get("email", ""):
+            email = set_email(c, user_id, body.email)
+            c.users.update_one({"_id": user_id}, {"$set": {"email": email}} if email else {"$unset": {"email": ""}})
+            if u.get("email"):  # the old Google account no longer gets in
+                c.sessions.delete_many({"user_id": user_id, "method": "google"})
+            activity.add(c, me["id"], "user_email", f"{user_id}: {email or 'none'}")
         if body.districts is not None:
             has = sorted(r["district"] for r in c.seats.find({"user_id": user_id}))
             if body.was is not None and has != sorted(body.was):
